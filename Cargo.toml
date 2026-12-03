@@ -1,0 +1,7 @@
+[package]
+name = "sail-nav-core"
+version = "0.1.0"
+edition = "2024"
+description = "Standalone pure-Rust sailboat regatta navigation, Kalman filtering, and line-crossing engine"
+
+[dependencies]
