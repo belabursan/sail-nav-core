@@ -14,7 +14,7 @@ impl SampleRate {
         match self {
             SampleRate::Low => Some(5_000),
             SampleRate::Medium => Some(1_000),
-            SampleRate::High => None, // Unthrottled / fastest available
+            SampleRate::High => None,
         }
     }
 }
@@ -44,6 +44,30 @@ impl LatLon {
     }
 }
 
+/// Receiver mounting location relative to the boat's bow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReferencePoint {
+    /// Receiver is mounted directly at the bow (0.0 m offset).
+    GpsAntenna,
+    /// Typical cockpit / companionway phone mounting (default 6.0 m aft of bow).
+    Cockpit,
+    /// Mast bracket mounting (default 3.5 m aft of bow).
+    Mast,
+    /// Custom distance in meters forward from receiver to bow.
+    Custom(f64),
+}
+
+impl ReferencePoint {
+    pub fn bow_offset_m(self) -> f64 {
+        match self {
+            ReferencePoint::GpsAntenna => 0.0,
+            ReferencePoint::Cockpit => 6.0,
+            ReferencePoint::Mast => 3.5,
+            ReferencePoint::Custom(meters) => meters.max(0.0),
+        }
+    }
+}
+
 /// Defines a start or finish line segment [pin_a, pin_b] and a third mark forming a course triangle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GateTriangle {
@@ -52,7 +76,7 @@ pub struct GateTriangle {
     pub inside_mark: LatLon,
 }
 
-/// Single GNSS fix fed into the engine.
+/// Single GNSS fix fed into the Position Domain.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GpsSample {
     /// Strict GNSS fix timestamp in Unix epoch milliseconds.
@@ -68,7 +92,7 @@ pub struct GpsSample {
     pub h_accuracy_m: f64,
 }
 
-/// Optional high-rate IMU sample for acceleration prediction and turn detection.
+/// Optional high-rate IMU sample for acceleration prediction and maneuver detection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImuSample {
     pub timestamp_ms: i64,
@@ -80,6 +104,27 @@ pub struct ImuSample {
     pub true_heading_deg: Option<f64>,
 }
 
+/// Output of Domain 1 (Position): velocity-centric filtered state with propagated uncertainty.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PositionEstimate {
+    pub timestamp_ms: i64,
+    /// Filtered East coordinate (m) in anchored ENU frame.
+    pub x_m: f64,
+    /// Filtered North coordinate (m) in anchored ENU frame.
+    pub y_m: f64,
+    /// Primary velocity component East (m/s).
+    pub vx_mps: f64,
+    /// Primary velocity component North (m/s).
+    pub vy_mps: f64,
+    /// 1-sigma position uncertainty radius (m) derived from Kalman covariance P.
+    pub sigma_pos_m: f64,
+    /// 1-sigma speed uncertainty (m/s) derived from Kalman covariance P.
+    pub sigma_speed_mps: f64,
+    /// Best available true heading (deg) for bow projection (AHRS/Compass or COG fallback).
+    pub heading_deg: f64,
+    pub imu_active: bool,
+}
+
 /// Direction of a valid line crossing relative to the course triangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrossingDirection {
@@ -89,7 +134,15 @@ pub enum CrossingDirection {
     Out,
 }
 
-/// Emitted whenever the boat bow crosses strictly between pin_a and pin_b.
+/// Confidence tier of a detected line crossing based on GPS uncertainty, speed, and crossing angle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrossingQuality {
+    Excellent,
+    Good,
+    Poor,
+}
+
+/// Emitted by Domain 3 (Racing) whenever the boat bow crosses strictly between pin_a and pin_b.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineCrossingEvent {
     pub direction: CrossingDirection,
@@ -99,6 +152,30 @@ pub struct LineCrossingEvent {
     pub line_fraction: f64,
     /// Estimated bow speed (m/s) at the moment of crossing.
     pub speed_mps: f64,
+    /// Confidence classification for this crossing event.
+    pub quality: CrossingQuality,
+}
+
+/// Start legality state tracked by Domain 3 (Racing) when a race start timestamp is configured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartStatus {
+    /// Countdown is still running (`now < start_time_ms`).
+    PreStart,
+    /// Started cleanly on or after `start_time_ms` (or dipped back out and re-crossed cleanly).
+    ClearStart,
+    /// On Course Side: bow was inside the course triangle at `start_time_ms` and has not cleared.
+    Ocs,
+}
+
+/// Tactical start-line prediction emitted by Domain 2 (Tracking) when `race_start_time_ms` is set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StartPrediction {
+    /// Predicted signed distance (m) to the line at `start_time_ms` (+ = over early / OCS, - = clear).
+    pub distance_at_gun_m: f64,
+    /// Time to burn (s): positive means boat will arrive early and must slow down; negative means late.
+    pub time_to_burn_s: Option<f64>,
+    /// Predicted GNSS timestamp (ms) when the bow will reach the line at current VMG.
+    pub predicted_crossing_time_ms: Option<i64>,
 }
 
 /// Deterministic 1.0 Hz tactical telemetry snapshot emitted to the UI layer.
@@ -110,41 +187,52 @@ pub struct NavSnapshot {
     pub sog_mps: f64,
     pub cog_deg: f64,
     pub heading_deg: f64,
-    /// Shortest distance (m) to [pin_a, pin_b]: 90° perpendicular when abreast, or distance to nearest buoy outside.
+    /// Velocity Made Good toward the line (m/s): positive = closing, negative = opening.
+    pub vmg_to_line_mps: f64,
+    /// Shortest distance (m) to [pin_a, pin_b]: 90° perpendicular when abreast, or nearest buoy outside.
     pub distance_to_line_m: f64,
     /// Signed perpendicular distance (m): < 0 outside triangle, > 0 inside triangle.
     pub signed_cross_track_m: f64,
-    /// Smoothed estimated time to arrival (seconds) when closing on the line segment.
+    /// Smoothed VMG-based ETA (seconds) when closing on the line segment.
     pub eta_seconds: Option<f64>,
+    /// Propagated 1-sigma position uncertainty (m) so the UI can gauge ETA/distance confidence.
+    pub sigma_pos_m: f64,
+    /// Propagated 1-sigma speed uncertainty (m/s).
+    pub sigma_speed_mps: f64,
+    pub start_status: Option<StartStatus>,
+    pub start_prediction: Option<StartPrediction>,
     pub active_sample_rate: SampleRate,
     pub imu_active: bool,
 }
 
-/// Tunable parameters for filtering, bow offset, and adaptive rate switching.
+/// Tunable parameters for filtering, bow offset, and risk-scored adaptive rate switching.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EngineConfig {
-    /// Distance (meters) from GPS receiver forward to the boat's bow.
-    pub bow_offset_m: f64,
+    /// Receiver mounting reference defining forward distance to bow.
+    pub reference_point: ReferencePoint,
     /// Discard GPS fixes worse than this horizontal accuracy radius (meters).
     pub max_accuracy_m: f64,
     /// Maximum physically plausible boat burst speed (m/s) used for outlier spike rejection.
     pub max_boat_speed_mps: f64,
-    /// Distance threshold (m) to switch to High sample rate.
+    /// Minimum closing speed (m/s) required to compute a finite ETA (prevents parallel-sailing spikes).
+    pub min_closing_speed_mps: f64,
+    /// Distance threshold (m) contributing to High sample rate risk score.
     pub high_rate_distance_m: f64,
-    /// ETA threshold (s) to switch to High sample rate.
+    /// ETA threshold (s) contributing to High sample rate risk score.
     pub high_rate_eta_s: f64,
-    /// Distance threshold (m) to switch from Low to Medium sample rate.
+    /// Distance threshold (m) contributing to Medium sample rate risk score.
     pub medium_rate_distance_m: f64,
-    /// EMA smoothing factor (0.0..=1.0) applied to 1.0 Hz UI SOG and ETA.
+    /// EMA smoothing factor (0.0..=1.0) applied to 1.0 Hz UI SOG, VMG, and ETA.
     pub ui_ema_alpha: f64,
 }
 
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            bow_offset_m: 0.0,
+            reference_point: ReferencePoint::Cockpit,
             max_accuracy_m: 25.0,
             max_boat_speed_mps: 12.0, // ~23.3 knots
+            min_closing_speed_mps: 0.30,
             high_rate_distance_m: 150.0,
             high_rate_eta_s: 45.0,
             medium_rate_distance_m: 500.0,

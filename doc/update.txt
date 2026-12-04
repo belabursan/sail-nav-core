@@ -1,0 +1,109 @@
+Summary of Improvements in Sail Nav Core v6
+
+The original architecture (v5) provided a solid foundation focused on GPS position processing, line crossing detection, distance calculations, and ETA estimation.
+ The new architecture (v6) evolves the design into a production-grade racing engine by improving accuracy, maintainability, and future extensibility.
+
+1. Domain Separation
+
+The largest architectural improvement is the separation of the system into three independent domains:
+
+Position Domain: GNSS processing, filtering, coordinate conversion, and sensor fusion.
+Tracking Domain: Distance, ETA, VMG, bearing, and prediction calculations.
+Racing Domain: Start/finish detection, line crossings, OCS detection, and race-state management.
+
+This reduces coupling between components, simplifies testing, and allows each subsystem to evolve independently.
+
+2. Velocity-Centric Navigation Model
+
+The previous design treated position as the primary state.
+
+The new design makes the velocity vector (vx, vy) the fundamental navigation state. From this state the system derives:
+
+Speed Over Ground (SOG)
+Course Over Ground (COG)
+Velocity Made Good (VMG)
+ETA to line
+Predicted crossing time
+Distance-at-gun predictions
+
+This provides more stable and accurate results, especially during pre-start maneuvers.
+
+3. Improved ETA Accuracy
+
+Instead of calculating ETA using:
+
+ETA = Distance / Boat Speed
+
+
+the new design uses:
+
+ETA = Distance / Closing Speed
+
+
+where Closing Speed is the velocity component directed toward the start line.
+
+This prevents misleading ETAs when the boat is sailing parallel to the line or moving away from it.
+
+4. Confidence and Uncertainty Modeling
+
+Version 6 introduces uncertainty handling throughout the system.
+
+Each position estimate now includes:
+
+Position accuracy
+Velocity accuracy
+Crossing confidence
+
+This allows the application to determine whether a prediction is highly reliable or should be displayed with caution.
+
+5. Bow-Based Race Calculations
+
+Race decisions are no longer based on GPS receiver location.
+
+Instead, all line-crossing, distance, and race calculations use the estimated bow position, with configurable offsets for:
+
+Mast-mounted GNSS
+Cockpit-mounted devices
+Mobile phones
+
+This significantly improves practical racing accuracy.
+
+6. Prediction Services
+
+The new architecture introduces tactical racing features:
+
+Distance at start gun
+Time-to-burn
+Predicted crossing time
+Predicted line penetration
+
+These features transform the system from a simple navigation tool into a race-start optimization engine.
+
+7. Enhanced Adaptive Sampling
+
+Instead of adapting solely based on distance to the start line, v6 considers:
+
+Distance
+ETA
+Closing speed
+Maneuver intensity
+Heading changes
+
+This concentrates computational resources when precision matters most.
+
+8. Native OCS Support
+
+The architecture now includes explicit support for:
+
+OCS (On-Course-Side) detection
+Start legality verification
+Start status monitoring
+
+This feature leverages existing geometry and crossing calculations with minimal additional complexity.
+
+Overall Result
+
+The original design was an excellent navigation architecture. 
+The updated design transforms it into a complete race intelligence platform, providing more accurate start detection, more reliable ETA calculations, 
+higher-quality predictions, better handling of GPS uncertainty, and a cleaner software structure that scales well for future features such as RTK GNSS, 
+wind integration, layline prediction, and NMEA2000/Signal K support.

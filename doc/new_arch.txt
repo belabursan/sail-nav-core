@@ -1,0 +1,997 @@
+Biggest architectural improvement
+
+Currently the design treats everything as:
+
+Plain Text
+Boat Position
+->
+Kalman
+->
+Distance
+->
+ETA
+
+I would split navigation into three independent domains:
+
+Plain Text
+POSITION
+TRACKING
+RACING
+ 
+Position Domain
+
+Responsible for:
+
+Rust
+LatLon -> ENU
+Kalman
+IMU fusion
+Outlier rejection
+
+Output:
+
+Rust
+PositionEstimate {
+x,
+y,
+vx,
+vy,
+covariance
+}
+
+No knowledge of race lines.
+
+Tracking Domain
+
+Responsible for:
+
+Rust
+distance
+ETA
+bearing
+VMG
+
+Output:
+
+Rust
+TrackingState
+
+No knowledge of starts or finishes.
+
+Racing Domain
+
+Responsible for:
+
+Rust
+line crossing
+triangle logic
+start
+finish
+OCS
+ 
+
+Output:
+
+Rust
+RaceEvent
+
+No Kalman logic.
+
+This separation makes testing dramatically easier.
+
+Missing: covariance propagation
+
+The current Kalman filter outputs only position.
+
+I'd add:
+
+Rust
+struct PositionEstimate {
+x: f64,
+y: f64,
+vx: f64,
+vy: f64,
+ 
+sigma_pos: f64,
+sigma_speed: f64,
+}
+ 
+
+Why?
+
+Because ETA confidence matters.
+
+Example:
+
+Plain Text
+ETA = 18.2 sec
+GPS accuracy = ±0.8m
+ 
+
+is useful.
+
+But:
+
+Plain Text
+ETA = 18.2 sec
+GPS accuracy = ±12m
+
+is almost meaningless.
+
+The UI should know that.
+
+Missing: Velocity Made Good to the line
+
+Currently:
+
+Plain Text
+distance
+ETA
+
+are derived.
+
+I'd add:
+
+Rust
+closing_speed_to_line_mps
+
+or
+
+Rust
+vmg_to_line_mps
+
+because:
+
+Plain Text
+Distance = 42m
+ 
+Boat speed = 6 knots
+ 
+
+tells us little.
+
+But:
+
+Plain Text
+VMG to line = 1.2 knots
+
+immediately explains ETA behavior.
+
+Most important ETA refinement
+
+Current document:
+
+Plain Text
+ETA = distance / speed
+
+(implicitly)
+
+I would explicitly specify:
+
+Rust
+closing_speed =
+dot(velocity, line_normal)
+
+Then:
+
+Rust
+eta =
+distance / closing_speed
+
+only if:
+
+Rust
+closing_speed > 0.3 m/s
+
+Otherwise:
+
+Rust
+None
+
+because a boat can sail parallel to the line.
+
+This is one of the biggest real-world improvements.
+
+Missing: layline prediction
+
+For racers, distance to line is useful.
+
+But prediction at gun is often more useful.
+
+I'd add:
+
+Rust
+StartPrediction {
+distance_at_t0: f64,
+crossing_time_delta: f64,
+}
+
+Example:
+
+Plain Text
++5.2 m over early
+
+or
+
+Plain Text
+2.1 sec late
+
+This becomes extremely valuable during pre-start.
+
+Bow offset model
+
+Current design:
+
+Rust
+bow_position =
+receiver_position +
+heading * bow_offset
+
+Good.
+
+But I'd support:
+
+Rust
+enum ReferencePoint {
+GpsAntenna,
+Cockpit,
+Mast,
+}
+ 
+
+because boats differ.
+
+Many sailors will place the phone:
+
+Plain Text
+Pocket
+Cockpit
+Companionway
+
+not at the mast.
+
+A configurable offset becomes important.
+
+Retroactive crossing
+
+Your Track A is excellent.
+
+In fact I think this is the strongest part of the design.
+
+The interpolation:
+
+Plain Text
+d0 -> d1
+
+with
+
+Rust
+alpha =
+|d0| / (|d0| + |d1|)
+
+is exactly what I would recommend.
+
+However I'd add:
+
+Rust
+crossing_confidence
+ 
+
+to every event.
+
+Example:
+
+Rust
+pub enum CrossingQuality {
+Excellent,
+Good,
+Poor,
+}
+
+derived from:
+
+Plain Text
+GPS accuracy
+crossing speed
+crossing angle
+
+because a crossing at
+
+Plain Text
+8 knots
+90° to line
+
+is much more certain than
+
+Plain Text
+0.5 knot
+parallel to line
+Adaptive sampling refinement
+
+Current thresholds:
+
+Plain Text
+High <= 150m
+Medium <= 500m
+Low > 500m
+
+are reasonable.
+
+But I'd also switch based on:
+
+Rust
+abs(closing_speed)
+ 
+
+Example:
+
+Plain Text
+30m from line
+moving away
+
+No need for maximum sampling.
+
+I would use:
+
+Rust
+risk_score =
+distance_factor +
+eta_factor +
+maneuver_factor
+
+where:
+
+Rust
+maneuver_factor =
+abs(yaw_rate)
+ 
+
+Then choose rate.
+
+OCS support
+
+I would add this now, not later.
+
+You already have all necessary math.
+
+Rust
+enum StartStatus {
+PreStart,
+ClearStart,
+Ocs,
+}
+
+At race gun:
+
+Rust
+signed_cross_track > 0
+
+inside course side
+
+means:
+
+Rust
+OCS
+
+This becomes a killer feature.
+
+Feature roadmap I'd use
+Phase 1
+
+Geometry
+
+Rust
+projection.rs
+line.rs
+triangle.rs
+distance.rs
+ 
+
+Goal:
+
+Plain Text
+100% deterministic geometry
+Phase 2
+
+Filtering
+
+Rust
+kalman.rs
+imu.rs
+outlier.rs
+
+Goal:
+
+Plain Text
+clean position estimate
+Phase 3
+
+Race engine
+
+Rust
+crossing.rs
+start_finish.rs
+ocs.rs
+
+Goal:
+
+Plain Text
+bulletproof crossing detection
+Phase 4
+
+Tactical layer
+
+Rust
+eta.rs
+vmg.rs
+prediction.rs
+
+Goal:
+
+Plain Text
+Distance
+ETA
+VMG
+Time-to-burn
+Distance-at-gun
+Phase 5
+
+Mobile integration
+
+Plain Text
+Android
+iOS
+Bluetooth GNSS
+NMEA2000
+Signal K
+One thing I would definitely change
+
+The document currently assumes:
+
+Plain Text
+Distance
+Speed
+=> everything else
+
+but in sailing the most important derived quantity is actually:
+
+Plain Text
+Velocity vector
+
+Specifically:
+
+Rust
+vx
+vy
+
+from the Kalman state.
+
+From that single vector you derive:
+
+SOG
+COG
+VMG to line
+ETA
+line crossing prediction
+distance at gun
+start acceleration prediction
+
+So I'd make the velocity vector the primary state of the system and treat SOG and COG as merely UI representations.
+
+Overall, I'd rate this architecture 8.5/10 for a production racing engine. The next refinement should be to formally specify the state machine for pre-start, start, OCS, race, and finish, because that will drive the event model and API much more than further Kalman tuning.
+
+sail_nav_core_plan-v5
+Bursan, Bela (Contractor) modified 15 minutes ago
+Sources
+ok, add your findings to a new, more "beautiful", detailed, accurate architectural document, create it as pdf.
+Reasoned for 35s
+Coding and executing
+The generated "Sail_Nav_Core_Architecture_v6.pdf" file was saved to OneDrive.
+
+I've created the PDF:
+
+Sail_Nav_Core_Architecture_v6.pdf
+
+A note before you invest heavily in implementation: this PDF is a refined executive architecture (v6) incorporating the major improvements we discussed:
+
+Separation into Position / Tracking / Racing domains
+Velocity vector (vx, vy) as the primary state
+VMG-based ETA instead of raw speed-based ETA
+Crossing confidence scoring
+Bow-based navigation model
+OCS support
+Prediction services (distance-at-gun, projected crossing)
+Improved adaptive sampling strategy
+Expanded implementation roadmap
+
+For the next iteration, I'd recommend producing a full technical specification v6.1 (20-40 pages) with:
+
+Complete Rust module hierarchy
+Data structures and traits
+State diagrams
+Kalman equations
+Event model
+Race-state machine
+Sequence diagrams
+Unit-test strategy
+NMEA/SignalK integration strategy
+Performance targets
+Mobile architecture (Android/iOS)
+RTK/GNSS accuracy tiers
+UML-style component diagrams
+
+That document would become the actual blueprint from which the Rust codebase could be implemented with minimal architectural decisions left unresolved.
+
+goot, thx. can you create a detailed software design document too? I mean one that I can give to a developer and he/she knows how to implement it. a requirement doc?
+
+Absolutely. In fact, what you have now is still an architecture document. A developer can understand the direction, but there are still hundreds of implementation decisions left open.
+
+What you should build next is a set of documents:
+
+Document	Audience	Purpose
+Product Requirements Document (PRD)	Product owner	What the system must do
+System Architecture Document	Architects	Overall structure
+Software Design Specification (SDS)	Developers	Exactly how to build it
+API Specification	Developers	Interfaces between modules
+Test Specification	QA	Verification strategy
+
+For a contractor or team, the Software Design Specification (SDS) is the most valuable document.
+
+What the SDS should contain
+
+Not:
+
+Plain Text
+Use a Kalman filter
+
+but:
+
+Rust
+pub struct PositionEstimate {
+timestamp: Instant,
+x_m: f64,
+y_m: f64,
+vx_mps: f64,
+vy_mps: f64,
+sigma_position_m: f64,
+sigma_velocity_mps: f64,
+}
+
+The difference is enormous.
+
+The SDS should remove ambiguity.
+
+Proposed document structure
+1. Introduction
+Purpose
+
+Define implementation details for the Sail Navigation Core.
+
+Scope
+
+Responsible for:
+
+GNSS processing
+Position estimation
+Line crossing detection
+Distance calculations
+ETA calculations
+Start prediction
+Finish detection
+OCS detection
+
+Not responsible for:
+
+Chart rendering
+Wind instruments
+UI
+Routing
+2. Definitions
+
+Example:
+
+Plain Text
+ENU
+East North Up coordinate system
+ 
+VMG
+Velocity made good
+ 
+SOG
+Speed over ground
+ 
+COG
+Course over ground
+ 
+OCS
+On course side
+3. Functional Requirements
+
+This section becomes the contract.
+
+Example:
+
+FR-001
+
+System shall calculate shortest distance from boat bow to race start line.
+
+Input:
+
+Rust
+BoatPosition
+StartLine
+
+Output:
+
+Rust
+distance_m
+
+Accuracy:
+
+Plain Text
+±1m
+FR-002
+
+System shall detect line crossing.
+
+Detection latency:
+
+Plain Text
+<250ms
+FR-003
+
+System shall estimate crossing timestamp.
+
+Error:
+
+Plain Text
+<500ms
+FR-004
+
+System shall determine crossing direction.
+
+Values:
+
+Rust
+IntoCourse
+OutOfCourse
+FR-005
+
+System shall support common start/finish line.
+
+Continue until every feature has a requirement ID.
+
+4. Non Functional Requirements
+
+Very important.
+
+Example:
+
+NFR-001
+
+CPU usage
+
+Plain Text
+< 5 %
+ 
+
+on modern mobile devices.
+
+NFR-002
+
+Memory
+
+Plain Text
+< 32 MB
+NFR-003
+
+No heap allocations inside processing loop.
+
+NFR-004
+
+Deterministic calculations.
+
+Identical input shall produce identical output.
+
+NFR-005
+
+Thread safe.
+
+Rust
+Send + Sync
+
+for all public state.
+
+5. Coordinate System Specification
+
+This section should be extremely detailed.
+
+Example:
+
+Plain Text
+WGS84
+→ ENU
+
+Conversion reference:
+
+Plain Text
+First received GNSS fix
+
+or
+
+Plain Text
+Course center
+
+Need to specify exactly.
+
+6. Data Model
+
+Every structure.
+
+Example:
+
+Rust
+PositionFix
+ 
+PositionEstimate
+ 
+LineDefinition
+ 
+TriangleDefinition
+ 
+RaceState
+ 
+TrackingState
+ 
+CrossingEvent
+ 
+PredictionSnapshot
+
+Every field documented.
+
+7. Navigation Pipeline
+
+This should be a sequence diagram.
+
+Plain Text
+GNSS Fix
+↓
+Validation
+↓
+Projection
+↓
+Kalman Filter
+↓
+Motion State
+↓
+Tracking
+↓
+Race Logic
+↓
+Events
+
+Developers love this section.
+
+8. Kalman Filter Specification
+
+Most important section.
+
+Not:
+
+Plain Text
+Use Kalman
+
+Instead:
+
+State vector:
+
+Plain Text
+[x y vx vy]
+
+Measurement vector:
+
+Plain Text
+[x y]
+
+Transition matrix:
+
+Plain Text
+F
+
+Process noise:
+
+Plain Text
+Q
+
+Measurement noise:
+
+Plain Text
+R
+
+Update frequency:
+
+Plain Text
+1-10Hz
+
+Outlier rejection:
+
+Plain Text
+Mahalanobis distance > threshold
+
+This is implementation-level detail.
+
+9. Geometry Engine
+
+Specify:
+
+Distance to line
+Signed distance
+Segment projection
+Bow offset
+Triangle containment
+Crossing interpolation
+
+Include formulas.
+
+10. Race Engine
+
+Define state machine.
+
+Example:
+
+Plain Text
+PreStart
+↓
+Started
+↓
+Finished
+
+Transitions:
+
+Plain Text
+Line crossed into triangle
+
+etc.
+
+11. Event System
+
+Example:
+
+Rust
+enum Event {
+PositionUpdated,
+CrossingDetected,
+OCSDetected,
+RaceStarted,
+RaceFinished,
+}
+
+Full field definitions required.
+
+12. Prediction Engine
+
+Distance at gun:
+
+Rust
+distance_at_t0
+
+Crossing time:
+
+Rust
+predicted_cross_time
+
+Line penetration:
+
+Rust
+penetration_m
+
+Confidence:
+
+Rust
+low
+medium
+high
+ 
+13. Adaptive Sampling
+
+Required behavior.
+
+Example:
+
+Distance	Rate
+>500m	5s
+100-500m	1s
+<100m	max
+<20m	max + interpolation
+
+And define exact transitions.
+
+14. Error Handling
+
+Requirements:
+
+GPS loss.
+
+Plain Text
+up to 30s dead reckoning
+
+Invalid fixes.
+
+Plain Text
+discard
+
+Timestamp regressions.
+
+Plain Text
+ignore
+15. Test Specification
+
+A huge section.
+
+Example:
+
+TC-001
+
+Direct start crossing.
+
+Expected:
+
+Plain Text
+StartDetected
+TC-002
+
+Parallel sail.
+
+Expected:
+
+Plain Text
+No crossing
+TC-003
+
+GPS jump 50m.
+
+Expected:
+
+Plain Text
+Outlier rejected
+TC-004
+
+Finish on same line as start.
+
+Expected:
+
+Plain Text
+FinishDetected
+16. Rust Project Layout
+Plain Text
+crates/
+ 
+sail-geometry
+sail-filter
+sail-tracking
+sail-racing
+sail-events
+sail-core
+
+Then define public API for each crate.
+
+My recommendation
+
+Don't create a "pretty" document next.
+
+Create a 50-100 page Software Design Specification (SDS) that is detailed enough that:
+
+A senior Rust developer could implement v1.0 without asking a single architectural question.
+
+That document should contain:
+
+Functional requirements
+Detailed algorithms
+Rust data structures
+Mathematical formulas
+State diagrams
+API contracts
+Test cases
+Performance requirements
+
+At that point you effectively have a blueprint for the entire navigation engine, and implementation becomes a mostly mechanical process rather than a design exercise.

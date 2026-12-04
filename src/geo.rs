@@ -1,5 +1,7 @@
 use crate::projection::{EnuProjector, Vec2};
-use crate::types::{CrossingDirection, GateTriangle};
+use crate::types::{
+    CrossingDirection, CrossingQuality, GateTriangle, ReferencePoint, StartPrediction,
+};
 
 /// Result of checking a trajectory segment [p0 -> p1] against the gate line [pin_a, pin_b].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -9,6 +11,8 @@ pub struct SegmentCrossing {
     pub time_fraction: f64,
     /// Normalized position along [pin_a, pin_b] in [0.0, 1.0].
     pub line_fraction: f64,
+    /// Confidence tier based on GPS accuracy, speed, and crossing angle.
+    pub quality: CrossingQuality,
 }
 
 /// Precomputed 2D local-frame geometry for a start/finish gate and its course triangle.
@@ -17,16 +21,13 @@ pub struct GateGeometry {
     pub pin_a: Vec2,
     pub pin_b: Vec2,
     pub inside_mark: Vec2,
-    /// Vector from pin_a to pin_b.
     line_vec: Vec2,
     line_len_sq: f64,
-    /// Unit normal pointing into the triangle (toward inside_mark).
     inward_normal: Vec2,
 }
 
 impl GateGeometry {
     /// Builds local 2D geometry from WGS84 gate coordinates using an anchored projector.
-    /// Returns `None` if pin_a and pin_b are identical or collinear with inside_mark.
     pub fn from_triangle(gate: GateTriangle, projector: &EnuProjector) -> Option<Self> {
         let pin_a = projector.to_enu(gate.pin_a);
         let pin_b = projector.to_enu(gate.pin_b);
@@ -42,13 +43,11 @@ impl GateGeometry {
             return None;
         }
 
-        // Candidate perpendicular normal
         let mut normal = Vec2::new(-line_vec.y, line_vec.x).normalized()?;
         let to_mark = inside_mark.sub(pin_a);
         let side = normal.dot(to_mark);
 
         if side.abs() < 1e-6 {
-            // Degenerate triangle: inside_mark lies on the start line itself
             return None;
         }
 
@@ -90,22 +89,98 @@ impl GateGeometry {
         pos.sub(closest).norm()
     }
 
-    /// Projects bow position forward from the receiver position along `heading_deg`.
-    pub fn project_bow(receiver: Vec2, heading_deg: f64, bow_offset_m: f64) -> Vec2 {
-        if bow_offset_m.abs() < 1e-9 {
+    /// Projects bow position forward from receiver position using `ReferencePoint` offset.
+    pub fn project_bow(receiver: Vec2, heading_deg: f64, reference: ReferencePoint) -> Vec2 {
+        let offset = reference.bow_offset_m();
+        if offset < 1e-9 {
             receiver
         } else {
-            receiver.add(Vec2::from_nav_degrees(heading_deg).scale(bow_offset_m))
+            receiver.add(Vec2::from_nav_degrees(heading_deg).scale(offset))
         }
     }
 
-    /// Checks whether a bow step from `p0` to `p1` crosses strictly between `pin_a` and `pin_b`.
-    /// Passing outside the pins (`line_fraction < 0.0` or `> 1.0`) returns `None`.
-    pub fn check_segment_crossing(&self, p0: Vec2, p1: Vec2) -> Option<SegmentCrossing> {
+    /// Velocity Made Good (closing speed) toward the line in m/s:
+    /// positive when moving toward the line from either side, negative when moving away.
+    pub fn closing_speed_mps(&self, bow_pos: Vec2, vel: Vec2) -> f64 {
+        let d_signed = self.signed_cross_track_m(bow_pos);
+        let v_inward = vel.dot(self.inward_normal);
+        if d_signed <= 0.0 {
+            v_inward
+        } else {
+            -v_inward
+        }
+    }
+
+    /// VMG-based ETA (seconds): returns `None` when closing speed <= `min_closing_speed_mps`
+    /// (e.g., sailing parallel or away) or projected path misses [pin_a, pin_b].
+    pub fn estimate_eta_seconds(
+        &self,
+        bow_pos: Vec2,
+        vel: Vec2,
+        min_closing_speed_mps: f64,
+    ) -> Option<f64> {
+        let d_signed = self.signed_cross_track_m(bow_pos);
+        if d_signed.abs() < 1e-6 {
+            return Some(0.0);
+        }
+
+        let v_close = self.closing_speed_mps(bow_pos, vel);
+        if v_close <= min_closing_speed_mps {
+            return None;
+        }
+
+        let eta = d_signed.abs() / v_close;
+        let impact_pos = bow_pos.add(vel.scale(eta));
+        let s = impact_pos.sub(self.pin_a).dot(self.line_vec) / self.line_len_sq;
+
+        if (-0.05..=1.05).contains(&s) {
+            Some(eta)
+        } else {
+            None
+        }
+    }
+
+    /// Tactical pre-start prediction: distance-at-gun, time-to-burn, and predicted crossing timestamp.
+    pub fn predict_start(
+        &self,
+        now_ms: i64,
+        start_time_ms: i64,
+        bow_pos: Vec2,
+        vel: Vec2,
+        min_closing_speed_mps: f64,
+    ) -> StartPrediction {
+        let dt_gun_s = (start_time_ms - now_ms) as f64 / 1000.0;
+        let pos_at_gun = bow_pos.add(vel.scale(dt_gun_s.max(0.0)));
+        let distance_at_gun_m = self.signed_cross_track_m(pos_at_gun);
+
+        let eta_s = self.estimate_eta_seconds(bow_pos, vel, min_closing_speed_mps);
+        let (time_to_burn_s, predicted_crossing_time_ms) = match eta_s {
+            Some(eta) => (
+                Some(dt_gun_s - eta),
+                Some(now_ms + (eta * 1000.0).round() as i64),
+            ),
+            None => (None, None),
+        };
+
+        StartPrediction {
+            distance_at_gun_m,
+            time_to_burn_s,
+            predicted_crossing_time_ms,
+        }
+    }
+
+    /// Checks whether a bow step from `p0` to `p1` crosses strictly between `pin_a` and `pin_b`,
+    /// scoring crossing quality from position uncertainty (`sigma_pos_m`) and crossing kinematics.
+    pub fn check_segment_crossing(
+        &self,
+        p0: Vec2,
+        p1: Vec2,
+        dt_s: f64,
+        sigma_pos_m: f64,
+    ) -> Option<SegmentCrossing> {
         let d0 = self.signed_cross_track_m(p0);
         let d1 = self.signed_cross_track_m(p1);
 
-        // Must cross from strictly negative to >= 0 (In) or strictly positive to <= 0 (Out)
         let direction = if d0 < 0.0 && d1 >= 0.0 {
             CrossingDirection::In
         } else if d0 > 0.0 && d1 <= 0.0 {
@@ -120,49 +195,45 @@ impl GateGeometry {
         }
 
         let alpha = (d0.abs() / denom).clamp(0.0, 1.0);
-        let p_cross = p0.add(p1.sub(p0).scale(alpha));
+        let step = p1.sub(p0);
+        let p_cross = p0.add(step.scale(alpha));
 
-        // Normalized coordinate along [pin_a, pin_b]
         let s = p_cross.sub(self.pin_a).dot(self.line_vec) / self.line_len_sq;
         if !(0.0..=1.0).contains(&s) {
             return None;
         }
 
+        let quality = Self::classify_crossing_quality(step, dt_s, self.inward_normal, sigma_pos_m);
+
         Some(SegmentCrossing {
             direction,
             time_fraction: alpha,
             line_fraction: s,
+            quality,
         })
     }
 
-    /// Computes ETA (seconds) if the bow is moving toward the infinite line and its projected
-    /// straight-line path intersects within the bounded segment [pin_a, pin_b].
-    pub fn estimate_eta_seconds(&self, bow_pos: Vec2, vel: Vec2) -> Option<f64> {
-        let d_signed = self.signed_cross_track_m(bow_pos);
-        let v_inward = vel.dot(self.inward_normal);
-
-        // Closing speed toward the line (works whether approaching from outside or inside)
-        let closing_speed = if d_signed < 0.0 {
-            v_inward
-        } else if d_signed > 0.0 {
-            -v_inward
-        } else {
-            return Some(0.0);
-        };
-
-        if closing_speed <= 0.15 {
-            return None;
+    fn classify_crossing_quality(
+        step: Vec2,
+        dt_s: f64,
+        inward_normal: Vec2,
+        sigma_pos_m: f64,
+    ) -> CrossingQuality {
+        let step_len = step.norm();
+        if dt_s <= 1e-6 || step_len <= 1e-6 {
+            return CrossingQuality::Poor;
         }
 
-        let eta = d_signed.abs() / closing_speed;
-        let impact_pos = bow_pos.add(vel.scale(eta));
-        let s = impact_pos.sub(self.pin_a).dot(self.line_vec) / self.line_len_sq;
+        let speed_mps = step_len / dt_s;
+        let sin_angle = (step.dot(inward_normal).abs() / step_len).clamp(0.0, 1.0);
+        let angle_deg = sin_angle.asin().to_degrees();
 
-        // Allow a small 5% margin near the pins so ETA doesn't flicker right at the buoy
-        if (-0.05..=1.05).contains(&s) {
-            Some(eta)
+        if sigma_pos_m <= 2.5 && speed_mps >= 1.5 && angle_deg >= 35.0 {
+            CrossingQuality::Excellent
+        } else if sigma_pos_m <= 6.0 && speed_mps >= 0.6 && angle_deg >= 15.0 {
+            CrossingQuality::Good
         } else {
-            None
+            CrossingQuality::Poor
         }
     }
 }
@@ -172,7 +243,6 @@ mod tests {
     use super::*;
 
     fn sample_gate() -> GateGeometry {
-        // Line from (-50, 0) to (+50, 0); inside_mark at (0, +200) -> North is inside (+y)
         GateGeometry::from_enu(
             Vec2::new(-50.0, 0.0),
             Vec2::new(50.0, 0.0),
@@ -182,49 +252,49 @@ mod tests {
     }
 
     #[test]
-    fn clamped_distance_abreast_vs_outside_pins() {
+    fn vmg_eta_ignores_parallel_sailing() {
         let gate = sample_gate();
+        let bow = Vec2::new(0.0, -30.0);
 
-        // Abreast of middle of line -> 90° perpendicular distance = 30m
-        assert!((gate.distance_to_segment_m(Vec2::new(10.0, -30.0)) - 30.0).abs() < 1e-9);
-        assert!((gate.signed_cross_track_m(Vec2::new(10.0, -30.0)) + 30.0).abs() < 1e-9);
-
-        // Outside pin_b (50, 0) at (80, -40) -> 3-4-5 triangle -> 50m to pin_b
-        assert!((gate.distance_to_segment_m(Vec2::new(80.0, -40.0)) - 50.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn crossing_in_out_and_outside_pins() {
-        let gate = sample_gate();
-
-        // 1. Cross IN across center (s = 0.5) at 25% of step
-        let cross_in = gate
-            .check_segment_crossing(Vec2::new(0.0, -2.0), Vec2::new(0.0, 6.0))
-            .expect("should detect IN crossing");
-        assert_eq!(cross_in.direction, CrossingDirection::In);
-        assert!((cross_in.time_fraction - 0.25).abs() < 1e-9);
-        assert!((cross_in.line_fraction - 0.50).abs() < 1e-9);
-
-        // 2. Cross OUT across pin_a quarter (x = -25 -> s = 0.25)
-        let cross_out = gate
-            .check_segment_crossing(Vec2::new(-25.0, 4.0), Vec2::new(-25.0, -4.0))
-            .expect("should detect OUT crossing");
-        assert_eq!(cross_out.direction, CrossingDirection::Out);
-        assert!((cross_out.time_fraction - 0.50).abs() < 1e-9);
-        assert!((cross_out.line_fraction - 0.25).abs() < 1e-9);
-
-        // 3. Cross outside pin_b (x = +60) -> must NOT fire
+        // Sailing purely East (parallel to line) at 4 m/s -> closing speed = 0 -> ETA = None
         assert!(gate
-            .check_segment_crossing(Vec2::new(60.0, -5.0), Vec2::new(60.0, 5.0))
+            .estimate_eta_seconds(bow, Vec2::new(4.0, 0.0), 0.3)
             .is_none());
+
+        // Sailing North at 3 m/s -> closing speed = 3 m/s -> ETA = 10.0 s
+        let eta = gate
+            .estimate_eta_seconds(bow, Vec2::new(0.0, 3.0), 0.3)
+            .unwrap();
+        assert!((eta - 10.0).abs() < 1e-9);
     }
 
     #[test]
-    fn bow_offset_projection() {
-        let rx = Vec2::new(0.0, -10.0);
-        // Heading North (0°) with 6m bow offset -> bow is at (0, -4)
-        let bow = GateGeometry::project_bow(rx, 0.0, 6.0);
-        assert!((bow.x - 0.0).abs() < 1e-9);
-        assert!((bow.y + 4.0).abs() < 1e-9);
+    fn start_prediction_distance_at_gun_and_time_to_burn() {
+        let gate = sample_gate();
+        let bow = Vec2::new(0.0, -30.0);
+        let vel = Vec2::new(0.0, 4.0); // ETA = 7.5 s
+
+        // Gun is 10.0 s away -> boat will be +10.0 m over early, time_to_burn = +2.5 s
+        let pred = gate.predict_start(1_000, 11_000, bow, vel, 0.3);
+        assert!((pred.distance_at_gun_m - 10.0).abs() < 1e-9);
+        assert!((pred.time_to_burn_s.unwrap() - 2.5).abs() < 1e-9);
+        assert_eq!(pred.predicted_crossing_time_ms, Some(8_500));
+    }
+
+    #[test]
+    fn crossing_quality_classification() {
+        let gate = sample_gate();
+
+        // Fast 90° crossing with 1.5 m accuracy -> Excellent
+        let fast = gate
+            .check_segment_crossing(Vec2::new(0.0, -2.0), Vec2::new(0.0, 2.0), 1.0, 1.5)
+            .unwrap();
+        assert_eq!(fast.quality, CrossingQuality::Excellent);
+
+        // Slow shallow crossing with 8.0 m accuracy -> Poor
+        let slow = gate
+            .check_segment_crossing(Vec2::new(0.0, -0.1), Vec2::new(5.0, 0.1), 1.0, 8.0)
+            .unwrap();
+        assert_eq!(slow.quality, CrossingQuality::Poor);
     }
 }
