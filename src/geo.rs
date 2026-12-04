@@ -104,11 +104,7 @@ impl GateGeometry {
     pub fn closing_speed_mps(&self, bow_pos: Vec2, vel: Vec2) -> f64 {
         let d_signed = self.signed_cross_track_m(bow_pos);
         let v_inward = vel.dot(self.inward_normal);
-        if d_signed <= 0.0 {
-            v_inward
-        } else {
-            -v_inward
-        }
+        if d_signed <= 0.0 { v_inward } else { -v_inward }
     }
 
     /// VMG-based ETA (seconds): returns `None` when closing speed <= `min_closing_speed_mps`
@@ -257,9 +253,10 @@ mod tests {
         let bow = Vec2::new(0.0, -30.0);
 
         // Sailing purely East (parallel to line) at 4 m/s -> closing speed = 0 -> ETA = None
-        assert!(gate
-            .estimate_eta_seconds(bow, Vec2::new(4.0, 0.0), 0.3)
-            .is_none());
+        assert!(
+            gate.estimate_eta_seconds(bow, Vec2::new(4.0, 0.0), 0.3)
+                .is_none()
+        );
 
         // Sailing North at 3 m/s -> closing speed = 3 m/s -> ETA = 10.0 s
         let eta = gate
