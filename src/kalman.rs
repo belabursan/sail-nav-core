@@ -158,7 +158,7 @@ impl PositionFilter {
             0.0
         };
 
-        if jump_dist > max_allowed_jump || nis > 9.21 {
+        if jump_dist > max_allowed_jump || nis > 16.0 {
             self.consecutive_rejections += 1;
             if self.consecutive_rejections >= 3 {
                 // Boat legitimately moved after prolonged dropout -> re-anchor state
