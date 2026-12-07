@@ -1,0 +1,35 @@
+
+---
+
+### How to Use It in Your Dioxus App
+1. **Initialize at startup:**
+   ```rust
+   let settings = EngineSettings {
+       output_interval_ms: 1_000, // 1.0 Hz UI updates
+       reference_point: ReferencePoint::Cockpit,
+       start_gate,
+       finish_gate,
+       initial_gate: ActiveGate::Start,
+       race_start_time_ms: Some(gun_epoch_ms),
+       ..EngineSettings::new(start_gate, finish_gate)
+   };
+   let runtime = RaceNavRuntime::start(settings, mobile_gps_hw)?;
+   let nav = runtime.handle();
+2. Subscribe in Dioxus (use_effect):rust
+let mut telemetry = use_signal(|| None::<NavSnapshot>);
+let mut last_crossing = use_signal(|| None::<LineCrossingEvent>);
+
+nav.on_telemetry(SubscriptionId(1), move |snap| telemetry.set(Some(snap)));
+nav.on_crossing(SubscriptionId(2), move |ev| last_crossing.set(Some(ev)));
+Use code with caution.
+3. Feed sensors & race controls from anywhere:
+	• nav.push_gps(sample) from iOS CoreLocation / Android FusedLocationProviderClient
+	• nav.push_imu(imu) from iOS CoreMotion / Android SensorManager (optional)
+	• nav.set_active_gate(ActiveGate::Finish) once started, and nav.update_start_gate(...) / nav.update_finish_gate(...) whenever re-pinging a buoy.
+
+Drop these files into `C:\Users\BBursan\BURI\rust\gps\sail-nav-core\src\` and run `cargo test`—let me know if any compiler warning/error pops up or if you're ready to wire up the **iOS Swift / Android Kotlin native GPS & IMU bridges** for Dioxus next!
+AI responses may include mistakes. Learn more
+                 
+
+
+                 
