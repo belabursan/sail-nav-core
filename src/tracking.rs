@@ -127,19 +127,19 @@ impl TrackingDomain {
 
     fn compute_auto_rate(&self, est: &PositionEstimate, settings: &EngineSettings) -> SampleRate {
         // Hold High rate for 10s immediately after a crossing confirmation
-        if let Some(last_cross) = self.last_crossing_ms {
-            if (est.timestamp_ms - last_cross).abs() <= 10_000 {
-                return SampleRate::High;
-            }
+        if let Some(last_cross) = self.last_crossing_ms
+            && (est.timestamp_ms - last_cross).abs() <= 10_000
+        {
+            return SampleRate::High;
         }
 
         // Hold High rate within final 60s before scheduled start gun
-        if self.active_gate == ActiveGate::Start {
-            if let Some(start_ms) = settings.race_start_time_ms {
-                let dt_gun_ms = start_ms - est.timestamp_ms;
-                if (-5_000..=60_000).contains(&dt_gun_ms) {
-                    return SampleRate::High;
-                }
+        if self.active_gate == ActiveGate::Start
+            && let Some(start_ms) = settings.race_start_time_ms
+        {
+            let dt_gun_ms = start_ms - est.timestamp_ms;
+            if (-5_000..=60_000).contains(&dt_gun_ms) {
+                return SampleRate::High;
             }
         }
 

@@ -57,15 +57,16 @@ impl PositionFilter {
 
     /// Integrates optional high-rate IMU acceleration and yaw-rate updates between GPS fixes.
     pub fn update_imu(&mut self, imu: ImuSample) -> Option<PositionEstimate> {
-        if let Some(hdg) = imu.true_heading_deg {
-            if hdg.is_finite() {
-                self.last_heading_deg = Some(hdg.rem_euclid(360.0));
-            }
+        if let Some(hdg) = imu.true_heading_deg
+            && hdg.is_finite()
+        {
+            self.last_heading_deg = Some(hdg.rem_euclid(360.0));
         }
-        if let Some(yaw) = imu.yaw_rate_rad_s {
-            if yaw.is_finite() {
-                self.last_yaw_rate_rad_s = Some(yaw);
-            }
+
+        if let Some(yaw) = imu.yaw_rate_rad_s
+            && yaw.is_finite()
+        {
+            self.last_yaw_rate_rad_s = Some(yaw);
         }
         self.last_imu_timestamp_ms = Some(imu.timestamp_ms);
 
@@ -101,10 +102,10 @@ impl PositionFilter {
             return None;
         }
 
-        if let Some(hdg) = sample.true_heading_deg {
-            if hdg.is_finite() {
-                self.last_heading_deg = Some(hdg.rem_euclid(360.0));
-            }
+        if let Some(hdg) = sample.true_heading_deg
+            && hdg.is_finite()
+        {
+            self.last_heading_deg = Some(hdg.rem_euclid(360.0));
         }
 
         let z_pos = self.projector.to_enu(sample.position);
@@ -226,7 +227,11 @@ impl PositionFilter {
         self.p = p_next;
     }
 
-    fn compute_prediction(&self, dt: f64, accel_enu: Option<(f64, f64)>) -> ([f64; 4], [[f64; 4]; 4]) {
+    fn compute_prediction(
+        &self,
+        dt: f64,
+        accel_enu: Option<(f64, f64)>,
+    ) -> ([f64; 4], [[f64; 4]; 4]) {
         let (ax, ay) = accel_enu.unwrap_or((0.0, 0.0));
         let dt2 = 0.5 * dt * dt;
 

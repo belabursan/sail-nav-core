@@ -142,40 +142,41 @@ impl RacingDomain {
             }
 
             // 2. Detect new bow crossing across [pin_a, pin_b]
-            if self.pending.is_none() && confirmed_event.is_none() {
-                if let Some(cross) = geom.check_segment_crossing(
+            if self.pending.is_none()
+                && confirmed_event.is_none()
+                && let Some(cross) = geom.check_segment_crossing(
                     prev.bow_pos,
                     current.bow_pos,
                     dt_s,
                     current.sigma_pos_m,
-                ) {
-                    let dt_ms = (current.timestamp_ms - prev.timestamp_ms) as f64;
-                    let bow_crossing_time_ms =
-                        prev.timestamp_ms + (cross.time_fraction * dt_ms).round() as i64;
+                )
+            {
+                let dt_ms = (current.timestamp_ms - prev.timestamp_ms) as f64;
+                let bow_crossing_time_ms =
+                    prev.timestamp_ms + (cross.time_fraction * dt_ms).round() as i64;
 
-                    let bow_speed =
-                        prev.speed_mps + cross.time_fraction * (current.speed_mps - prev.speed_mps);
+                let bow_speed =
+                    prev.speed_mps + cross.time_fraction * (current.speed_mps - prev.speed_mps);
 
-                    // If bow_offset == 0 (receiver is at bow), confirm immediately!
-                    if settings.reference_point.bow_offset_m() < 1e-6 {
-                        confirmed_event = Some(LineCrossingEvent {
-                            gate: active_gate,
-                            direction: cross.direction,
-                            timestamp_ms: bow_crossing_time_ms,
-                            line_fraction: cross.line_fraction,
-                            speed_mps: bow_speed,
-                            quality: cross.quality,
-                        });
-                    } else {
-                        self.pending = Some(PendingBowCrossing {
-                            gate: active_gate,
-                            direction: cross.direction,
-                            bow_crossing_time_ms,
-                            line_fraction: cross.line_fraction,
-                            speed_mps: bow_speed,
-                            quality: cross.quality,
-                        });
-                    }
+                // If bow_offset == 0 (receiver is at bow), confirm immediately!
+                if settings.reference_point.bow_offset_m() < 1e-6 {
+                    confirmed_event = Some(LineCrossingEvent {
+                        gate: active_gate,
+                        direction: cross.direction,
+                        timestamp_ms: bow_crossing_time_ms,
+                        line_fraction: cross.line_fraction,
+                        speed_mps: bow_speed,
+                        quality: cross.quality,
+                    });
+                } else {
+                    self.pending = Some(PendingBowCrossing {
+                        gate: active_gate,
+                        direction: cross.direction,
+                        bow_crossing_time_ms,
+                        line_fraction: cross.line_fraction,
+                        speed_mps: bow_speed,
+                        quality: cross.quality,
+                    });
                 }
             }
         }
@@ -211,11 +212,10 @@ impl RacingDomain {
             let dt_s = (p1.timestamp_ms - p0.timestamp_ms) as f64 / 1000.0;
             if let Some(cross) =
                 geom.check_segment_crossing(p0.bow_pos, p1.bow_pos, dt_s, p1.sigma_pos_m)
+                && cross.direction == direction
             {
-                if cross.direction == direction {
-                    let dt_ms = (p1.timestamp_ms - p0.timestamp_ms) as f64;
-                    return Some(p0.timestamp_ms + (cross.time_fraction * dt_ms).round() as i64);
-                }
+                let dt_ms = (p1.timestamp_ms - p0.timestamp_ms) as f64;
+                return Some(p0.timestamp_ms + (cross.time_fraction * dt_ms).round() as i64);
             }
         }
         None

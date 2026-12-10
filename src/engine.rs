@@ -196,12 +196,11 @@ impl RaceNavRuntime {
                         }
                         Ok(EngineCommand::SetRateMode(mode)) => {
                             tracking.set_rate_mode(mode);
-                            if let Some(est) = latest_estimate {
-                                if let Some(new_rate) =
+                            if let Some(est) = latest_estimate
+                                && let Some(new_rate) =
                                     tracking.evaluate_sample_rate(&est, &settings)
-                                {
-                                    hardware.set_sample_rate(new_rate);
-                                }
+                            {
+                                hardware.set_sample_rate(new_rate);
                             }
                         }
                         Ok(EngineCommand::SubscribeTelemetry(id, cb)) => {
