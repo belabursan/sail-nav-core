@@ -1,0 +1,8 @@
+[package]
+name = "tracking-lib"
+version = "0.1.0"
+edition = "2024"
+description = "Start/finish line tracking on top of geo-lib: line crossings, distance, closing speed and ETA"
+
+[dependencies]
+geo-lib = { path = "../geo-lib" }

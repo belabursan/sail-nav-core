@@ -5,6 +5,6 @@ edition = "2024"
 description = "Standalone pure-Rust sailboat regatta navigation, Kalman filtering, and line-crossing engine"
 
 [workspace]
-members = ["geo-lib"]
+members = ["geo-lib", "tracking-lib"]
 
 [dependencies]

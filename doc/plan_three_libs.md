@@ -57,7 +57,7 @@ Dependencies: `sim-app` → `racing-lib` → `tracking-lib` → `geo-lib`. No ex
 ### tracking-lib
 
 - From today's code: `geo.rs` without `predict_start`; crossing detection (bow crossing, receiver confirmation, retroactive timestamp) from `racing.rs`; line metrics, EMA and auto-rate from `tracking.rs`.
-- Settings: `GeoLibSettings`, start triangle, finish triangle, `bow_offset_m`, active gate, crossing timeout, ETA and rate thresholds, EMA alpha.
+- Settings: `GeoLibSettings`, start triangle, finish triangle, `bow_offset_m`, active gate, `output_interval_ms`, crossing timeout, ETA and rate thresholds, EMA alpha.
 - Callback: `TrackingEvent`, either a line crossing (In/Out) or line metrics (distance, signed cross-track, speed toward the line, ETA, bow position).
 - Interface as in the graph, plus `register_geo_data_cb` pass-through.
 - Its own local frame is anchored at the start-line midpoint, as today.
@@ -65,7 +65,7 @@ Dependencies: `sim-app` → `racing-lib` → `tracking-lib` → `geo-lib`. No ex
 ### racing-lib
 
 - From today's code: `StartStatus` (PreStart / ClearStart / Ocs), `StartPrediction`, snapshot assembly.
-- Settings: `TrackingLibSettings`, `race_start_time_ms`, `output_interval_ms`.
+- Settings: `TrackingLibSettings` (which carries `output_interval_ms`), `race_start_time_ms`.
 - Callback: `RacingEvent`, either a start/finish line crossing or the periodic snapshot (line metrics plus start status, time to burn, distance at gun).
 - No geometry code: distance at gun and time to burn are arithmetic on the tracking metrics.
 - Holds the frequency at High around the start gun when frequency is in auto mode.
@@ -80,13 +80,14 @@ v2 with tracking, v3 the full chain with a start sequence.
 
 - **Snapshots follow fixes.** Today a timer emits a snapshot every `output_interval_ms`. Without threads a snapshot is emitted when data arrives, at most once per interval. `GeoLib::extrapolate(now_ms)` is available for a consumer that wants a value between fixes.
 - **Bow offset** is one value in meters instead of the `ReferencePoint` presets.
+- **Cancelled bow dip.** In the old code a bow dip that reversed was cancelled, but the same step was then reported as an `Out` crossing one fix later. `tracking-lib` reports nothing for a cancelled dip.
 - **Tests have no sleeps.** They run synchronously against `DummyHw`.
 
 ## 6. Steps
 
 Every step ends with `cargo test --workspace` green.
 
-### Phase A: geo-lib (current work)
+### Phase A: geo-lib (done)
 
 | # | Step |
 |---|---|
@@ -97,7 +98,7 @@ Every step ends with `cargo test --workspace` green.
 | A5 | `GeoLib` facade |
 | A6 | `DummyHw` and `BoatSim`; tests that drive GeoLib with simulated live data |
 
-### Phase B: tracking-lib
+### Phase B: tracking-lib (done)
 
 | # | Step |
 |---|---|
