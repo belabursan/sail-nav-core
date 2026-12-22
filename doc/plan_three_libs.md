@@ -66,7 +66,8 @@ Dependencies: `sim-app` → `racing-lib` → `tracking-lib` → `geo-lib`. No ex
 
 - From today's code: `StartStatus` (PreStart / ClearStart / Ocs), `StartPrediction`, snapshot assembly.
 - Settings: `TrackingLibSettings` (which carries `output_interval_ms`), `race_start_time_ms`.
-- Callback: `RacingEvent`, either a start/finish line crossing or the periodic snapshot (line metrics plus start status, time to burn, distance at gun).
+- Callback: `RacingEvent`: a start/finish line crossing, a start status change, or the periodic snapshot (line metrics plus start status, time to burn, distance at gun, time to start).
+- The start status is decided at the first metrics at or after the start signal; when they arrive up to 5 s late, the bow position is projected back to the signal.
 - No geometry code: distance at gun and time to burn are arithmetic on the tracking metrics.
 - Holds the frequency at High around the start gun when frequency is in auto mode.
 
@@ -107,7 +108,7 @@ Every step ends with `cargo test --workspace` green.
 | B3 | Line metrics, EMA, auto/manual frequency |
 | B4 | `TrackingLib` facade; scenario tests ported: outside the pins, false bow dip, pin update and start→finish, adaptive rate |
 
-### Phase C: racing-lib
+### Phase C: racing-lib (done)
 
 | # | Step |
 |---|---|

@@ -7,6 +7,13 @@ name = "geo-lib"
 version = "0.1.0"
 
 [[package]]
+name = "racing-lib"
+version = "0.1.0"
+dependencies = [
+ "tracking-lib",
+]
+
+[[package]]
 name = "sail-nav-core"
 version = "0.1.0"
 

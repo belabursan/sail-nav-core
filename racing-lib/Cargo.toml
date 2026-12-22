@@ -1,0 +1,8 @@
+[package]
+name = "racing-lib"
+version = "0.1.0"
+edition = "2024"
+description = "Race start logic on top of tracking-lib: OCS detection, time to burn, distance at gun"
+
+[dependencies]
+tracking-lib = { path = "../tracking-lib" }
