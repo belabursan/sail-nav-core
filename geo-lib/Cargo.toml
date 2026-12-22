@@ -1,0 +1,7 @@
+[package]
+name = "geo-lib"
+version = "0.1.0"
+edition = "2024"
+description = "Filtered boat position from GNSS and optional IMU data (Kalman filter, outlier rejection)"
+
+[dependencies]
