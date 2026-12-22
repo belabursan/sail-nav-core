@@ -14,10 +14,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sail-nav-core"
-version = "0.1.0"
-
-[[package]]
 name = "tracking-lib"
 version = "0.1.0"
 dependencies = [

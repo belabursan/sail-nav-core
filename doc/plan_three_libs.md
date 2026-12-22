@@ -1,6 +1,6 @@
 # Plan: three libraries from sail-nav-core
 
-Source of truth: the graphs in `doc/vision/`. Code baseline: branch `next_step`.
+Source of truth: the graphs in `doc/vision/`. Code baseline: branch `next_step`, which still holds the original single crate.
 Work branch: `three-libs`.
 
 ## 1. Goal
@@ -25,9 +25,8 @@ sail-nav-core/
   geo-lib/          GeoLib + HW interface + dummy HW
   tracking-lib/     TrackingLib
   racing-lib/       RacingLib
-  sim-app/          binary: dummy HW + a consumer that prints every callback
+  sim-app/          binary: dummy HW + a consumer that prints every callback (not built yet)
   doc/
-  src/, tests/      today's single crate; removed in the last step
 ```
 
 Dependencies: `sim-app` → `racing-lib` → `tracking-lib` → `geo-lib`. No external crates.
@@ -119,8 +118,8 @@ Every step ends with `cargo test --workspace` green.
 
 | # | Step |
 |---|---|
-| D1 | `sim-app` with the full chain and a start sequence |
-| D2 | Remove the old `src/`, `tests/` and root package |
+| D1 | `sim-app` with the full chain and a start sequence (open) |
+| D2 | Remove the old `src/`, `tests/` and root package (done) |
 
 ### Phase E: v8.5 improvements
 
